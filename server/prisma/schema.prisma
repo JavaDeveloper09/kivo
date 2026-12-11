@@ -23,6 +23,9 @@ model User {
   messages      Message[]
   ownedServers  Server[]
   announcements Announcement[]
+  attachments   Attachment[]
+  dmsA          Channel[]  @relation("DmA")
+  dmsB          Channel[]  @relation("DmB")
 }
 
 model PasswordResetToken {
@@ -64,12 +67,21 @@ model Member {
 model Channel {
   id        String    @id @default(cuid())
   name      String
-  type      String    @default("TEXT") // "TEXT" | "VOICE"
+  type      String    @default("TEXT") // "TEXT" | "VOICE" | "DM"
   position  Int       @default(0)
-  serverId  String
-  server    Server    @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  // Sunucu kanalı: serverId dolu. Özel mesaj (DM): serverId boş, iki kişi dmUserA/B'de
+  // (A her zaman alfabetik olarak küçük id: aynı iki kişi için tek bir DM kanalı olsun)
+  serverId  String?
+  server    Server?   @relation(fields: [serverId], references: [id], onDelete: Cascade)
+  dmUserAId String?
+  dmUserA   User?     @relation("DmA", fields: [dmUserAId], references: [id], onDelete: Cascade)
+  dmUserBId String?
+  dmUserB   User?     @relation("DmB", fields: [dmUserBId], references: [id], onDelete: Cascade)
   createdAt DateTime  @default(now())
   messages  Message[]
+  attachments Attachment[]
+
+  @@unique([dmUserAId, dmUserBId])
 }
 
 model Message {
@@ -80,6 +92,8 @@ model Message {
   channel   Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
   author    User     @relation(fields: [authorId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
+  editedAt  DateTime? // düzenlendiyse ne zaman
+  attachments Attachment[]
 
   @@index([channelId, createdAt]) // kanal geçmişini tarihe göre hızlı çekmek için
 }
@@ -95,4 +109,26 @@ model Announcement {
   createdAt DateTime @default(now())
 
   @@index([createdAt])
+}
+// ---------- Mesaj ekleri (resim/dosya) ----------
+// Render'ın ücretsiz paketinde disk kalıcı olmadığı için dosyalar veritabanında saklanır.
+// Önce yüklenir (messageId boş), mesaj gönderilince mesaja bağlanır. 1 saat içinde
+// bir mesaja bağlanmayan yüklemeler otomatik silinir.
+model Attachment {
+  id         String   @id @default(cuid())
+  messageId  String?
+  message    Message? @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  channelId  String // yüklendiği kanal (kimin görebileceğini bu belirler)
+  channel    Channel  @relation(fields: [channelId], references: [id], onDelete: Cascade)
+  uploaderId String
+  uploader   User     @relation(fields: [uploaderId], references: [id], onDelete: Cascade)
+  filename   String
+  mimeType   String
+  size       Int
+  width      Int? // resimler için (sayfa kaymasın diye yer ayırırken kullanılır)
+  height     Int?
+  data       Bytes
+  createdAt  DateTime @default(now())
+
+  @@index([messageId, createdAt]) // mesajın ekleri + sahipsiz yüklemelerin temizliği
 }

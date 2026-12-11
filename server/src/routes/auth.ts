@@ -58,6 +58,7 @@ const loginLimiter = rateLimit({
   limit: 5,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === "test", // testler çok hızlı istek atar
   message: { error: "Çok fazla deneme yaptın. 1 dakika sonra tekrar dene." },
 });
 
@@ -66,6 +67,7 @@ const sensitiveLimiter = rateLimit({
   limit: 10,
   standardHeaders: true,
   legacyHeaders: false,
+  skip: () => process.env.NODE_ENV === "test", // testler çok hızlı istek atar
   message: { error: "Çok fazla istek. Biraz sonra tekrar dene." },
 });
 

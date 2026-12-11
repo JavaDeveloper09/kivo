@@ -1,6 +1,10 @@
 # Kivo: Discord'dan ilham alan gerçek zamanlı sohbet platformu
 
-> 🚧 Geliştirme aşamasında. Şu an: kimlik doğrulama, sunucular, kanallar ve anlık mesajlaşma çalışıyor.
+[![CI](https://github.com/JavaDeveloper09/kivo/actions/workflows/ci.yml/badge.svg)](https://github.com/JavaDeveloper09/kivo/actions/workflows/ci.yml)
+
+🔗 **Canlı demo:** https://kivo-ghs1.onrender.com *(ücretsiz sunucu: ilk açılış ~1 dakika sürebilir)*
+
+> Sunucular, yazı ve ses kanalları, anlık mesajlaşma, dosya paylaşımı ve özel mesajlar çalışıyor; canlıda yayında.
 
 ![Giriş](docs/giris.png)
 
@@ -17,6 +21,9 @@
 - Sesli sohbet (LiveKit): mikrofon/kulaklık kapatma, konuşan kişi göstergesi, ses kanalında kimlerin olduğunu herkes görür
 - WebSocket ile anlık mesajlaşma, "yazıyor…" göstergesi, canlı çevrimiçi/çevrimdışı durumu
 - Mesaj geçmişi ve sayfalama ("daha eski mesajları yükle")
+- Mesaj düzenleme/silme (kurucu moderasyonu), "(düzenlendi)" etiketi, ↑ ile son mesajı düzenleme
+- Resim/dosya gönderme: sürükle-bırak, panodan yapıştırma, tarayıcıda resim sıkıştırma (WebP), önizleme
+- Özel mesajlar (DM): okunmamış sayacı, sadece ortak sunucudaki kişilere
 - Bağlantı koparsa otomatik yeniden bağlanma ve kaçan mesajları yeniden yükleme
 - Kayıt: e-posta, benzersiz kullanıcı adı, görünen ad, şifre + şifre tekrarı
 - Kullanıcı adı **veya** e-posta ile giriş
@@ -32,6 +39,8 @@
 - Şifre sıfırlamada hangi e-postaların kayıtlı olduğu sızdırılmaz; token'ın veritabanında yalnızca SHA-256 hash'i tutulur
 - WebSocket bağlantısı da aynı httpOnly cookie ile doğrulanır; sadece sunucu üyeleri o sunucunun mesajlarını görür ve yazabilir
 - Mesaj gönderiminde spam koruması (5 saniyede en fazla 8 mesaj)
+- Dosya türü uzantıdan değil içerikten ("sihirli baytlar") doğrulanır; indirmede `nosniff` ve `sandbox` başlıkları
+- DM'ler sadece iki tarafa yayınlanır (WebSocket odaları kişiye özel)
 - Doğrulama hem frontend'de (kullanıcı deneyimi için) hem backend'de (güvenlik için) yapılır
 
 ## Kurulum
@@ -49,6 +58,17 @@ npm install
 npm run dev                 # http://localhost:5173
 ```
 Şifre sıfırlama e-postası henüz gerçekten gönderilmiyor; link backend terminaline yazılır.
+
+## Testler
+Backend'de **48 entegrasyon testi** var (Vitest): gerçek bir HTTP sunucusu ve gerçek PostgreSQL üzerinde kayıt/giriş, yetkiler, anlık mesajlaşma, dosya güvenliği, DM gizliliği ve sesli kanal durumu test edilir. GitHub Actions her push'ta frontend'i ve backend'i derleyip testleri çalıştırır.
+
+```bash
+cd server
+# Ayrı, BOŞ bir test veritabanı kullan (testler tabloları temizler; canlı Neon adresi reddedilir)
+export DATABASE_URL="postgresql://kullanici:sifre@localhost:5432/kivo_test"
+npx prisma migrate deploy
+npm test
+```
 
 ## Yayına alma (Render + Neon)
 1. **Neon**'da proje aç, *Connect* penceresinde **Connection pooling'i kapatıp** bağlantı adresini kopyala.
@@ -86,6 +106,9 @@ npm run dev                 # http://localhost:5173
 - [x] Sunucular ve davet linkleri
 - [x] Metin kanalları + WebSocket ile anlık mesajlaşma
 - [x] Çevrimiçi durumu, "yazıyor…" göstergesi
-- [ ] Dosya/resim gönderme
+- [x] Dosya/resim gönderme
+- [x] Mesaj düzenleme/silme
+- [x] Özel mesajlar (DM)
+- [x] Otomatik testler + CI
 - [ ] Roller ve izinler
 - [x] Sesli kanal (WebRTC, LiveKit)

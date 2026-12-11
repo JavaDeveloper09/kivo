@@ -6,11 +6,12 @@ import { api, ApiError } from '../lib/api'
 import { createSocket } from '../lib/socket'
 import { useVoice } from '../lib/useVoice'
 import { MOBILE_QUERY, useMediaQuery } from '../lib/useMediaQuery'
-import type { Channel, ChannelType, Member, Message, ServerDetail, ServerSummary, VoiceUser } from '../lib/types'
+import type { Channel, ChannelType, DmSummary, Member, Message, ServerDetail, ServerSummary, VoiceUser } from '../lib/types'
 import TopBar from '../components/app/TopBar'
 import ChannelSidebar from '../components/app/ChannelSidebar'
 import ChatArea from '../components/app/ChatArea'
 import MemberPanel from '../components/app/MemberPanel'
+import DmSidebar from '../components/app/DmSidebar'
 import ServerModal from '../components/app/ServerModal'
 import InviteModal from '../components/app/InviteModal'
 import ChannelModal from '../components/app/ChannelModal'
@@ -47,6 +48,11 @@ export default function HomePage() {
   const isMobile = useMediaQuery(MOBILE_QUERY)
   const [drawer, setDrawer] = useState<null | 'nav' | 'members'>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  // Özel mesajlar
+  const [view, setView] = useState<'server' | 'dms'>('server')
+  const [dms, setDms] = useState<DmSummary[] | null>(null)
+  const [activeDmId, setActiveDmId] = useState<string | null>(null)
+  const [unread, setUnread] = useState<Record<string, number>>({}) // DM id -> okunmamış sayısı
   const socketRef = useRef<Socket | null>(null)
   const lastTypingSent = useRef(0)
   const voice = useVoice(socketRef)
@@ -69,6 +75,48 @@ export default function HomePage() {
     })
   }, [])
 
+  // ---------- Özel mesaj listesi ----------
+  const refreshDms = useCallback(() => {
+    api<{ dms: DmSummary[] }>('/dms')
+      .then(({ dms }) => setDms(dms))
+      .catch(() => setDms((d) => d ?? []))
+  }, [])
+  useEffect(() => refreshDms(), [refreshDms])
+
+  // Soket dinleyicileri bir kez kurulduğu için güncel görünümü ref'ten okur
+  const openDmRef = useRef<string | null>(null)
+  openDmRef.current = view === 'dms' ? activeDmId : null
+  const meRef = useRef(user?.id)
+  meRef.current = user?.id
+  const dmIdsRef = useRef<Set<string>>(new Set())
+  dmIdsRef.current = new Set(dms?.map((d) => d.id))
+
+  const onDmMessage = useCallback(
+    (m: Message) => {
+      if (m.channel?.type !== 'DM') return
+      // Kontrol durum güncellemesinin DIŞINDA: React güncelleme fonksiyonunu sonradan çalıştırabilir
+      if (!dmIdsRef.current.has(m.channelId)) {
+        refreshDms() // ilk kez yazan biri: listeyi sunucudan yenile
+      }
+      setDms((list) => {
+        if (!list?.some((d) => d.id === m.channelId)) return list
+        const updated = list.map((d) =>
+          d.id === m.channelId
+            ? {
+                ...d,
+                lastMessage: { content: m.content, createdAt: m.createdAt, authorId: m.author.id, hasAttachment: !!m.attachments?.length },
+                lastActivity: m.createdAt,
+              }
+            : d,
+        )
+        return updated.sort((a, b) => b.lastActivity.localeCompare(a.lastActivity)) // en yeni konuşma üste
+      })
+      if (m.author.id !== meRef.current && openDmRef.current !== m.channelId)
+        setUnread((u) => ({ ...u, [m.channelId]: (u[m.channelId] ?? 0) + 1 }))
+    },
+    [refreshDms],
+  )
+
   // ---------- WebSocket bağlantısı ve canlı olaylar ----------
   useEffect(() => {
     const s = createSocket()
@@ -87,7 +135,24 @@ export default function HomePage() {
       droppedOnce = true
       setConnected(false)
     })
-    s.on('message:new', appendMessage)
+    s.on('message:new', (m: Message) => {
+      appendMessage(m)
+      onDmMessage(m)
+    })
+    s.on('message:updated', (m: Message) =>
+      setCache((c) => {
+        const ch = c[m.channelId]
+        if (!ch) return c
+        return { ...c, [m.channelId]: { ...ch, items: ch.items.map((x) => (x.id === m.id ? m : x)) } }
+      }),
+    )
+    s.on('message:deleted', ({ id, channelId }: { id: string; channelId: string }) =>
+      setCache((c) => {
+        const ch = c[channelId]
+        if (!ch) return c
+        return { ...c, [channelId]: { ...ch, items: ch.items.filter((x) => x.id !== id) } }
+      }),
+    )
     s.on('typing', ({ channelId, userId }: { channelId: string; userId: string }) =>
       setTyping((t) => ({ ...t, [channelId]: { ...t[channelId], [userId]: Date.now() + TYPING_TTL_MS } })),
     )
@@ -103,9 +168,10 @@ export default function HomePage() {
     s.on('voice:state', ({ serverId, channelId, users }: { serverId: string; channelId: string; users: VoiceUser[] }) =>
       setDetail((d) => (d && d.id === serverId ? { ...d, voice: { ...d.voice, [channelId]: users } } : d)),
     )
-    s.on('presence', ({ userId, online }: { userId: string; online: boolean }) =>
-      setDetail((d) => (d ? { ...d, members: d.members.map((m) => (m.id === userId ? { ...m, online } : m)) } : d)),
-    )
+    s.on('presence', ({ userId, online }: { userId: string; online: boolean }) => {
+      setDetail((d) => (d ? { ...d, members: d.members.map((m) => (m.id === userId ? { ...m, online } : m)) } : d))
+      setDms((list) => list?.map((d) => (d.user.id === userId ? { ...d, user: { ...d.user, online } } : d)) ?? list)
+    })
 
     // "Yazıyor..." süresi dolanları ekrandan düşürmek için saniyede bir saat güncelle
     const timer = setInterval(() => setNow(Date.now()), 1000)
@@ -113,7 +179,7 @@ export default function HomePage() {
       clearInterval(timer)
       s.disconnect()
     }
-  }, [appendMessage])
+  }, [appendMessage, onDmMessage])
 
   // ---------- Sunucu listesini yükle ----------
   useEffect(() => {
@@ -155,9 +221,26 @@ export default function HomePage() {
   }, [drawer])
 
   const textChannels = detail?.channels.filter((c) => c.type === 'TEXT') ?? []
-  const channel = textChannels.find((c) => c.id === lastChannel[detail?.id ?? '']) ?? textChannels[0] ?? null
+  const activeDm = view === 'dms' ? dms?.find((d) => d.id === activeDmId) ?? null : null
+  // DM'yi de sohbet alanına bir "kanal" olarak veriyoruz: mesaj, düzenleme, dosya hepsi aynı kodla çalışır
+  const dmChannel: Channel | null = activeDm
+    ? { id: activeDm.id, name: activeDm.user.displayName, type: 'DM', serverId: '', position: 0 }
+    : null
+  const channel =
+    view === 'dms'
+      ? dmChannel
+      : textChannels.find((c) => c.id === lastChannel[detail?.id ?? '']) ?? textChannels[0] ?? null
   const channelId = channel?.id ?? null
   const current = channelId ? cache[channelId] : undefined
+
+  useEffect(() => {
+    if (view === 'dms' && activeDmId) setUnread((u) => (u[activeDmId] ? { ...u, [activeDmId]: 0 } : u))
+  }, [view, activeDmId])
+
+  const dmUnread = Object.values(unread).reduce((a, b) => a + b, 0)
+  useEffect(() => {
+    document.title = dmUnread ? `(${dmUnread}) Kivo` : 'Kivo'
+  }, [dmUnread])
 
   // ---------- Kanal açılınca son mesajları yükle ----------
   useEffect(() => {
@@ -186,11 +269,11 @@ export default function HomePage() {
     setCache((c) => ({ ...c, [channelId]: { ...c[channelId], items: [...messages, ...c[channelId].items], hasMore } }))
   }
 
-  async function send(content: string): Promise<string | null> {
+  async function send(content: string, attachmentIds: string[] = []): Promise<string | null> {
     const s = socketRef.current
     if (!s?.connected || !channelId) return 'Bağlantı yok, yeniden bağlanılıyor…'
     try {
-      const res: SendAck = await s.timeout(8000).emitWithAck('message:send', { channelId, content })
+      const res: SendAck = await s.timeout(8000).emitWithAck('message:send', { channelId, content, attachmentIds })
       if (!res.ok) return res.error
       appendMessage(res.message)
       return null
@@ -199,11 +282,52 @@ export default function HomePage() {
     }
   }
 
+  // Düzenle / sil: sonuç WebSocket'ten herkese "message:updated" / "message:deleted" olarak gelir
+  async function editMessage(id: string, content: string): Promise<string | null> {
+    const s = socketRef.current
+    if (!s?.connected) return 'Bağlantı yok, yeniden bağlanılıyor…'
+    try {
+      const res: { ok: boolean; error?: string } = await s.timeout(8000).emitWithAck('message:edit', { id, content })
+      return res.ok ? null : res.error ?? 'Düzenlenemedi.'
+    } catch {
+      return 'Düzenlenemedi, tekrar dene.'
+    }
+  }
+
+  async function deleteMessage(id: string): Promise<string | null> {
+    const s = socketRef.current
+    if (!s?.connected) return 'Bağlantı yok, yeniden bağlanılıyor…'
+    try {
+      const res: { ok: boolean; error?: string } = await s.timeout(8000).emitWithAck('message:delete', { id })
+      return res.ok ? null : res.error ?? 'Silinemedi.'
+    } catch {
+      return 'Silinemedi, tekrar dene.'
+    }
+  }
+
   function notifyTyping() {
     const t = Date.now()
     if (!channelId || t - lastTypingSent.current < TYPING_THROTTLE_MS) return
     lastTypingSent.current = t
     socketRef.current?.emit('typing', { channelId })
+  }
+
+  function openDms() {
+    setView('dms')
+    setActiveDmId((id) => id ?? dms?.[0]?.id ?? null)
+    if (isMobile) setDrawer('nav') // telefonda önce konuşma listesini göster
+  }
+
+  async function startDm(userId: string) {
+    try {
+      const { dm } = await api<{ dm: DmSummary }>('/dms', { userId })
+      setDms((list) => (list?.some((d) => d.id === dm.id) ? list : [dm, ...(list ?? [])]))
+      setView('dms')
+      setActiveDmId(dm.id)
+      setDrawer(null)
+    } catch (err) {
+      alert(err instanceof ApiError ? err.message : 'Mesaj başlatılamadı.')
+    }
   }
 
   function onServerReady(server: ServerDetail) {
@@ -232,7 +356,9 @@ export default function HomePage() {
 
   const typingNames = Object.entries((channelId && typing[channelId]) || {})
     .filter(([uid, until]) => until > now && uid !== user.id)
-    .map(([uid]) => detail?.members.find((m) => m.id === uid)?.displayName ?? 'Biri')
+    .map(([uid]) =>
+      activeDm?.user.id === uid ? activeDm.user.displayName : detail?.members.find((m) => m.id === uid)?.displayName ?? 'Biri',
+    )
 
   const modals = (
     <>
@@ -250,8 +376,14 @@ export default function HomePage() {
     <TopBar
       servers={servers ?? []}
       activeId={activeId}
-      onSelect={setActiveId}
+      onSelect={(id) => {
+        setActiveId(id)
+        setView('server')
+      }}
       onAddServer={() => setModal({ kind: 'server' })}
+      dmActive={view === 'dms'}
+      dmUnread={dmUnread}
+      onOpenDms={openDms}
       user={user}
       onLogout={logout}
     />
@@ -260,7 +392,7 @@ export default function HomePage() {
   const banner = !connected && <div className="conn-banner">Bağlantı koptu, yeniden bağlanılıyor…</div>
 
   // ---------- Henüz hiç sunucu yoksa ----------
-  if (servers && servers.length === 0) {
+  if (servers && servers.length === 0 && view !== 'dms') {
     return (
       <div className="app empty">
         {topBar}
@@ -279,14 +411,26 @@ export default function HomePage() {
     <div
       className={[
         'app',
-        !isMobile && !showMembers && 'no-members',
+        !isMobile && (!showMembers || view === 'dms') && 'no-members',
         drawer === 'nav' && 'nav-open',
         drawer === 'members' && 'members-open',
       ].filter(Boolean).join(' ')}
     >
       {topBar}
       {banner}
-      {detail ? (
+      {view === 'dms' ? (
+        <DmSidebar
+          dms={dms}
+          activeId={activeDmId}
+          unread={unread}
+          meId={user.id}
+          onSelect={(id) => {
+            setActiveDmId(id)
+            setDrawer(null)
+          }}
+          voice={voice}
+        />
+      ) : detail ? (
         <ChannelSidebar
           server={detail}
           isOwner={detail.ownerId === user.id}
@@ -314,6 +458,9 @@ export default function HomePage() {
           typingNames={typingNames}
           onTyping={notifyTyping}
           onSend={send}
+          onEdit={editMessage}
+          onDelete={deleteMessage}
+          canModerate={view === 'server' && detail?.ownerId === user.id}
           showMembers={isMobile ? drawer === 'members' : showMembers}
           onToggleMembers={() =>
             isMobile ? setDrawer((d) => (d === 'members' ? null : 'members')) : setShowMembers((s) => !s)
@@ -321,9 +468,17 @@ export default function HomePage() {
           onOpenNav={() => setDrawer('nav')}
         />
       ) : (
-        <main className="chat chat-placeholder">{loadError ?? 'Yükleniyor…'}</main>
+        <main className="chat chat-placeholder">
+          {view === 'dms'
+            ? dms?.length
+              ? 'Soldan bir konuşma seç.'
+              : 'Özel mesajlaşmak için bir sunucunun üye listesinden birinin adına tıkla.'
+            : loadError ?? 'Yükleniyor…'}
+        </main>
       )}
-      {(isMobile || showMembers) && <MemberPanel members={detail?.members ?? []} />}
+      {view === 'server' && (isMobile || showMembers) && (
+        <MemberPanel members={detail?.members ?? []} meId={user.id} onMessage={startDm} />
+      )}
       {drawer && <div className="drawer-backdrop" onClick={() => setDrawer(null)} aria-hidden />}
       {modals}
     </div>

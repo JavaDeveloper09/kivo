@@ -14,13 +14,22 @@ type Entry = VoiceUser & { channelId: string; serverId: string; socketId: string
 // Bir kullanıcı aynı anda tek bir ses kanalında olabilir
 const byUser = new Map<string, Entry>();
 
+// Kopyala-yapıştırda araya giren boşlukları temizle (yoksa LiveKit "invalid API key" der)
+const lk = () => ({
+  url: process.env.LIVEKIT_URL?.trim() ?? "",
+  key: process.env.LIVEKIT_API_KEY?.trim() ?? "",
+  secret: process.env.LIVEKIT_API_SECRET?.trim() ?? "",
+});
+
 export function isVoiceConfigured() {
-  return !!(process.env.LIVEKIT_URL && process.env.LIVEKIT_API_KEY && process.env.LIVEKIT_API_SECRET);
+  const { url, key, secret } = lk();
+  return !!(url && key && secret);
 }
 
 /** LiveKit odasına giriş bileti. Oda adı kanal id'sinden türetilir, bilet 2 saat geçerli. */
 export async function createVoiceToken(opts: { userId: string; displayName: string; channelId: string }) {
-  const at = new AccessToken(process.env.LIVEKIT_API_KEY, process.env.LIVEKIT_API_SECRET, {
+  const { url, key, secret } = lk();
+  const at = new AccessToken(key, secret, {
     identity: opts.userId,
     name: opts.displayName,
     ttl: "2h",
@@ -32,7 +41,7 @@ export async function createVoiceToken(opts: { userId: string; displayName: stri
     canSubscribe: true,
     canPublishData: false,
   });
-  return { url: process.env.LIVEKIT_URL!, token: await at.toJwt() };
+  return { url, token: await at.toJwt() };
 }
 
 /** Bir kanaldaki kişiler */

@@ -1,0 +1,61 @@
+# Her push ve pull request'te: frontend + backend derlenir, backend testleri gerçek PostgreSQL'de çalışır
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: Derle ve test et
+    runs-on: ubuntu-latest
+
+    services:
+      postgres: # testler için geçici, boş bir veritabanı (canlı Neon veritabanına dokunulmaz)
+        image: postgres:16
+        env:
+          POSTGRES_USER: kivo
+          POSTGRES_PASSWORD: kivo
+          POSTGRES_DB: kivo_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U kivo"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://kivo:kivo@localhost:5432/kivo_test
+
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            client/package-lock.json
+            server/package-lock.json
+
+      - name: Frontend — kur, tip kontrolü ve derleme
+        working-directory: client
+        run: |
+          npm ci
+          npm run build
+
+      - name: Backend — kur, tip kontrolü ve derleme
+        working-directory: server
+        run: |
+          npm ci
+          npx prisma generate
+          npm run build
+
+      - name: Veritabanı tablolarını oluştur (migration'lar)
+        working-directory: server
+        run: npx prisma migrate deploy
+
+      - name: Backend testleri
+        working-directory: server
+        run: npm test

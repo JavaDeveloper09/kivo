@@ -2,6 +2,7 @@ import { Router, type Response } from "express";
 import crypto from "node:crypto";
 import { z } from "zod";
 import { prisma } from "../lib/prisma.js";
+import { canAccessChannel, messageInclude } from "../lib/messages.js";
 import { requireAuth, type AuthedRequest } from "../lib/auth.js";
 import { broadcastVoice, getIO, isOnline } from "../realtime.js";
 import { createVoiceToken, isVoiceConfigured, leaveVoiceIfInServer, voiceStateForServer } from "../voice.js";
@@ -187,7 +188,7 @@ serversRouter.post("/invites/:code/join", async (req: AuthedRequest, res) => {
 // ---------- GET /api/channels/:id/messages?before=<ISO tarih> : mesaj geçmişi ----------
 serversRouter.get("/channels/:id/messages", async (req: AuthedRequest, res) => {
   const channel = await prisma.channel.findUnique({ where: { id: pid(req) } });
-  if (!channel || !(await getMembership(req.userId!, channel.serverId))) return fail(res, 404, "Kanal bulunamadı.");
+  if (!channel || !(await canAccessChannel(req.userId!, channel))) return fail(res, 404, "Kanal bulunamadı.");
 
   const before = typeof req.query.before === "string" ? new Date(req.query.before) : null;
   if (before && isNaN(before.getTime())) return fail(res, 400, "Geçersiz tarih.");
@@ -197,7 +198,7 @@ serversRouter.get("/channels/:id/messages", async (req: AuthedRequest, res) => {
     where: { channelId: channel.id, ...(before ? { createdAt: { lt: before } } : {}) },
     orderBy: { createdAt: "desc" },
     take: MESSAGE_PAGE_SIZE + 1,
-    include: { author: { select: userSelect } },
+    include: messageInclude,
   });
   const hasMore = rows.length > MESSAGE_PAGE_SIZE;
   res.json({ messages: rows.slice(0, MESSAGE_PAGE_SIZE).reverse(), hasMore });
@@ -208,7 +209,7 @@ serversRouter.post("/channels/:id/voice-token", async (req: AuthedRequest, res) 
   if (!isVoiceConfigured()) return fail(res, 503, "Sesli sohbet henüz ayarlanmadı (LiveKit anahtarları eksik).");
 
   const channel = await prisma.channel.findUnique({ where: { id: pid(req) } });
-  if (!channel || channel.type !== "VOICE" || !(await getMembership(req.userId!, channel.serverId)))
+  if (!channel || channel.type !== "VOICE" || !channel.serverId || !(await getMembership(req.userId!, channel.serverId)))
     return fail(res, 404, "Ses kanalı bulunamadı.");
 
   const user = await prisma.user.findUnique({ where: { id: req.userId }, select: userSelect });

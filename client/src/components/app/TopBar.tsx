@@ -9,11 +9,14 @@ type Props = {
   activeId: string | null
   onSelect: (id: string) => void
   onAddServer: () => void
+  dmActive: boolean
+  dmUnread: number
+  onOpenDms: () => void
   user: User
   onLogout: () => void
 }
 
-export default function TopBar({ servers, activeId, onSelect, onAddServer, user, onLogout }: Props) {
+export default function TopBar({ servers, activeId, onSelect, onAddServer, dmActive, dmUnread, onOpenDms, user, onLogout }: Props) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [contactOpen, setContactOpen] = useState(false)
 
@@ -26,10 +29,23 @@ export default function TopBar({ servers, activeId, onSelect, onAddServer, user,
       {contactOpen && <ContactModal onClose={() => setContactOpen(false)} />}
 
       <nav className="server-tabs" aria-label="Sunucular">
+        <button
+          className={dmActive ? 'server-tab dm-tab active' : 'server-tab dm-tab'}
+          onClick={onOpenDms}
+          title="Özel mesajlar"
+          aria-label={dmUnread ? `Özel mesajlar, ${dmUnread} okunmamış` : 'Özel mesajlar'}
+        >
+          <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden>
+            <path fill="currentColor" d="M4 4h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H8l-4 4V6a2 2 0 0 1 2-2Z" />
+          </svg>
+          <span className="dm-tab-label">Mesajlar</span>
+          {dmUnread > 0 && <span className="badge">{dmUnread > 9 ? '9+' : dmUnread}</span>}
+        </button>
+        <span className="tab-sep" aria-hidden />
         {servers.map((s) => (
           <button
             key={s.id}
-            className={s.id === activeId ? 'server-tab active' : 'server-tab'}
+            className={!dmActive && s.id === activeId ? 'server-tab active' : 'server-tab'}
             onClick={() => onSelect(s.id)}
           >
             {s.name}
